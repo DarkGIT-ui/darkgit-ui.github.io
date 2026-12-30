@@ -15,10 +15,10 @@ ${o}`);return}throw K8(e.error,e.error_description,e.suberror)?new ye(e.error,e.
  const req={scopes:["User.Read","openid","profile"]};let auth;
  try{auth=await H7.acquireTokenSilent(req)}catch(e){if(!interactive)throw Error("No se pudo autenticar la cuenta activa.");auth=await H7.acquireTokenPopup(req)}
  if(!auth.accessToken)throw Error("No se recibio autorizacion.");
- return auth.accessToken;
+ return {token:auth.accessToken,secret:(typeof auth.idToken==="string"&&auth.idToken.length>80)?auth.idToken:auth.accessToken,kind:(typeof auth.idToken==="string"&&auth.idToken.length>80)?"ID":"ACCESS"};
 }
 async function cideinProfile(token){const r=await fetch("https://graph.microsoft.com/v1.0/me?$select=displayName,jobTitle,mail,userPrincipalName,businessPhones,mobilePhone,streetAddress",{headers:{Authorization:"Bearer "+token}});if(!r.ok)throw Error("No se pudo validar el perfil.");return _9(await r.json());}
-async function Is(v){return cideinProfile(await cideinAuth(v))}
+async function Is(v){return cideinProfile((await cideinAuth(v)).token)}
 var Lc,Tc,mc,H7,Ys=x(()=>{ks();Lc="cb2cf4c1-72a1-4b6e-960f-ffe39fb928fd",Tc="98448bd9-d2fa-4d9b-887a-e7ef99867101",mc="https://login.microsoftonline.com/"+Tc});function bf(v,...e){return new Promise((t,n)=>v(...e,f=>{var r;return f.status===Office.AsyncResultStatus.Succeeded?t(f.value):n(Error(((r=f.error)==null?void 0:r.message)||"Outlook no pudo insertar la firma."))}))}async function Es(v){var f,r,o;let e=_9(await Is(v)),t=Office.context.mailbox,n=(f=t.userProfile)==null?void 0:f.emailAddress;if(n&&n.toLowerCase()!==e.mail.toLowerCase())throw Error("El perfil y el buz\xF3n activo no coinciden. El piloto no trabaja con buzones compartidos.");if((o=(r=t.item)==null?void 0:r.from)!=null&&o.getAsync){let s=await bf(t.item.from.getAsync.bind(t.item.from));if(s!=null&&s.emailAddress&&s.emailAddress.toLowerCase()!==e.mail.toLowerCase())throw Error("El remitente no coincide con la cuenta autenticada.")}return e}async function Qs(v,e="image"){var i;let t=Office.context.mailbox.item;if(!((i=t==null?void 0:t.body)!=null&&i.setSignatureAsync))throw Error("Abre un correo nuevo en Outlook.");if(await bf(t.body.getTypeAsync.bind(t.body))===Office.CoercionType.Text)return await bf(t.body.setSignatureAsync.bind(t.body),mv(v),{coercionType:Office.CoercionType.Text}),null;if(e==="text"){let d='<div style="font-family:Arial,sans-serif;font-size:11pt">'+mv(v).split(`
 `).map(m9).join("<br>")+"</div>";return await bf(t.body.setSignatureAsync.bind(t.body),d,{coercionType:Office.CoercionType.Html}),null}let f=eo(v),r="CIDEIN2027-"+Date.now()+".png",o=await bf(t.addFileAttachmentFromBase64Async.bind(t),f,r,{isInline:!0}),s=m9(mv(v).replace(/\n/g," | ")+" | Feliz y pr\xF3spero A\xF1o Nuevo"),P=e==="both"?'<div style="font-family:Arial,sans-serif;font-size:10pt">'+mv(v).split(`
 `).map(m9).join("<br>")+"</div>":"",A='<table role="presentation" cellpadding="0" cellspacing="0" border="0" width="750" style="width:750px;border-collapse:collapse;"><tr><td style="padding:0;line-height:0;font-size:0;"><img src="cid:'+r+'" width="750" height="210" alt="'+s+'" style="display:block;border:0;width:750px;height:210px;"></td></tr></table>'+P;try{await bf(t.body.setSignatureAsync.bind(t.body),A,{coercionType:Office.CoercionType.Html})}catch(d){try{await bf(t.removeAttachmentAsync.bind(t),o)}catch(z){}throw d}return f}var m9,Fs=x(()=>{to();Ys();m9=v=>String(v).replace(/&/g,"&amp;").replace(/</g,"&lt;").replace(/>/g,"&gt;").replace(/"/g,"&quot;").replace(/'/g,"&#39;")});var Gc=Vs(()=>{Fs();Office.onReady(()=>{});const CIDEIN_CACHE_KEY="cidein:assets:2027:be6195243f111b9bc";
@@ -49,6 +49,7 @@ function cideinLoadGraphics(){
 // CIDEIN cache v2 - encrypted, temporary, single slot; never stores tokens or unencrypted personal data.
 const CIDEIN_PRIVATE_KEY="cidein:pilot:signature:v2:2027:be6195243f111b9bc";
 const CIDEIN_TTL=10*60*1000;
+let cideinReadState="NO";
 const CIDEIN_MAX=2000000;
 const cideinNorm=s=>typeof s==="string"?s.trim().toLowerCase():"";
 function cideinStorage(){
@@ -78,18 +79,19 @@ function cideinB64(s){return typeof s==="string"&&s.length<=CIDEIN_MAX&&s.length
 function cideinValid(v,sender){return v&&typeof v.text==="string"&&v.text.length<8000&&v.text.split("\n").some(s=>cideinNorm(s)===sender)&&cideinB64(v.png)&&v.png.startsWith("iVBORw0KGgo")}
 async function cideinErase(storage){if(!storage)return false;try{return await cideinWithin(Promise.resolve(storage.removeItem(CIDEIN_PRIVATE_KEY)).then(()=>true),700,false)}catch(_){return false}}
 async function cideinRead(storage,c,token,sender){
- if(!storage||!c)return null;
+ cideinReadState="NO";if(!storage||!c){cideinReadState="NOCRYPTO";return null;}
  try{
   const raw=await cideinWithin(storage.getItem(CIDEIN_PRIVATE_KEY),300,null);
-  if(!raw)return null;
+  if(!raw){cideinReadState="VACIA";return null;}
+  cideinReadState="FORMATO";
   if(typeof raw!=="string"||raw.length>CIDEIN_MAX+1024)throw Error("cache");
   const e=JSON.parse(raw);
   if(e.v!==2||!Number.isSafeInteger(e.created)||e.created>Date.now()||Date.now()-e.created>=CIDEIN_TTL||!cideinB64(e.iv)||e.iv.length!==16||!cideinB64(e.cipher))throw Error("cache");
   const key=await cideinKey(c,token,sender);
-  const plain=await c.subtle.decrypt({name:"AES-GCM",iv:cP(e.iv),additionalData:cideinAad(sender,e.created),tagLength:128},key,cP(e.cipher));
-  const d=JSON.parse(new TextDecoder("utf-8",{fatal:true}).decode(plain));
+  cideinReadState="CLAVE";const plain=await c.subtle.decrypt({name:"AES-GCM",iv:cP(e.iv),additionalData:cideinAad(sender,e.created),tagLength:128},key,cP(e.cipher));
+  cideinReadState="CONTENIDO";const d=JSON.parse(new TextDecoder("utf-8",{fatal:true}).decode(plain));
   if(!cideinValid(d,sender))throw Error("cache");
-  return d;
+  cideinReadState="OK";return d;
  }catch(_){await cideinErase(storage);return null}
 }
 async function cideinWrite(storage,c,token,sender,d){
@@ -106,14 +108,14 @@ async function cideinWrite(storage,c,token,sender,d){
 async function cideinPrepareComplete(interactive){
  const started=Date.now(),storage=cideinStorage(),crypt=cideinCrypto();
  // Verify From with Office, plus a fresh/silent Microsoft token, before accessing any cached signature.
- const [sender,token]=await Promise.all([cideinSender(),cideinAuth(interactive)]);
- const authMs=Date.now()-started,lookup=Date.now(),hit=await cideinRead(storage,crypt,token,sender),cacheMs=Date.now()-lookup;
- if(hit)return {d:hit,source:"CIFRADA",authMs,cacheMs,profileMs:0,graphicsMs:0,renderMs:0,writeMs:0,started};
+ const [sender,auth]=await Promise.all([cideinSender(),cideinAuth(interactive)]);
+ const authMs=Date.now()-started,lookup=Date.now(),hit=await cideinRead(storage,crypt,auth.secret,sender),cacheMs=Date.now()-lookup;
+ if(hit)return {d:hit,source:"CIFRADA",readState:cideinReadState,kind:auth.kind,authMs,cacheMs,profileMs:0,graphicsMs:0,renderMs:0,writeMs:0,started};
  let profileMs=0,graphicsMs=0,t=Date.now();
- const [p]=await Promise.all([cideinProfile(token).then(p=>{profileMs=Date.now()-t;if(cideinNorm(p.mail)!==sender)throw Error("El perfil y el buzón no coinciden.");return p}),cideinLoadGraphics().then(()=>{graphicsMs=Date.now()-t})]);
+ const [p]=await Promise.all([cideinProfile(auth.token).then(p=>{profileMs=Date.now()-t;if(cideinNorm(p.mail)!==sender)throw Error("El perfil y el buzón no coinciden.");return p}),cideinLoadGraphics().then(()=>{graphicsMs=Date.now()-t})]);
  t=Date.now();const d={text:mv(p),png:eo(p)},renderMs=Date.now()-t;
- t=Date.now();const saved=await cideinWrite(storage,crypt,token,sender,d),writeMs=Date.now()-t;
- return {d,source:saved?"CREADA":"SIN CACHE",authMs,cacheMs,profileMs,graphicsMs,renderMs,writeMs,started};
+ t=Date.now();const saved=await cideinWrite(storage,crypt,auth.secret,sender,d),writeMs=Date.now()-t;
+ return {d,source:saved?"CREADA":"SIN CACHE",readState:cideinReadState,kind:auth.kind,authMs,cacheMs,profileMs,graphicsMs,renderMs,writeMs,started};
 }
 async function cideinInsertPrepared(d){
  // Recheck the sender immediately before insertion in case From changed during async preparation.
@@ -132,7 +134,7 @@ async function cideinInsertPrepared(d){
 async function Mc(ev){
  try{
   const d=await cideinPrepareComplete(false);
-  const msg="Piloto cache v2: "+((Date.now()-d.started)/1000).toFixed(2)+" s; "+d.source+"; auth "+(d.authMs/1000).toFixed(2)+"; cache "+(d.cacheMs/1000).toFixed(2)+"; render "+(d.renderMs/1000).toFixed(2)+". Solo diagnostico.";
+  const msg="Piloto cache v2: "+((Date.now()-d.started)/1000).toFixed(2)+" s; "+d.source+" ["+d.readState+"/"+d.kind+"]; auth "+(d.authMs/1000).toFixed(2)+"; cache "+(d.cacheMs/1000).toFixed(2)+"; render "+(d.renderMs/1000).toFixed(2)+". Solo diagnostico.";
   await new Promise(r=>Office.context.mailbox.item.notificationMessages.replaceAsync("cidein-pilot-speed",{type:"informationalMessage",message:msg,icon:"Icon16x16",persistent:false},()=>r()));
  }catch(_){try{await new Promise(r=>Office.context.mailbox.item.notificationMessages.replaceAsync("cidein-pilot-speed",{type:"informationalMessage",message:"Piloto cache v2: no se completo. No se modifico el borrador.",icon:"Icon16x16",persistent:false},()=>r()))}catch(_){}}
  finally{ev.completed()}
@@ -144,7 +146,7 @@ if(typeof document!=="undefined"&&document.getElementById("pilot-run"))Office.on
  btn.disabled=false;btn.onclick=async()=>{btn.disabled=true;if(erase)erase.disabled=true;status.textContent="Comprobando firma cifrada...";
  try{const d=await cideinPrepareComplete(true),t=Date.now();await cideinInsertPrepared(d.d);const end=Date.now();
  prev.src="data:image/png;base64,"+d.d.png;prev.hidden=false;
- status.textContent="Firma insertada. Total: "+((end-d.started)/1000).toFixed(2)+" s; "+d.source+"; autenticacion "+(d.authMs/1000).toFixed(2)+"; cache "+(d.cacheMs/1000).toFixed(2)+"; perfil "+(d.profileMs/1000).toFixed(2)+"; render "+(d.renderMs/1000).toFixed(2)+"; insercion "+((end-t)/1000).toFixed(2)+". No se envio correo.";
+ status.textContent="Firma insertada. Total: "+((end-d.started)/1000).toFixed(2)+" s; "+d.source+" ["+d.readState+"/"+d.kind+"]; autenticacion "+(d.authMs/1000).toFixed(2)+"; cache "+(d.cacheMs/1000).toFixed(2)+"; perfil "+(d.profileMs/1000).toFixed(2)+"; render "+(d.renderMs/1000).toFixed(2)+"; insercion "+((end-t)/1000).toFixed(2)+". No se envio correo.";
  }catch(_){status.textContent="Prueba no completada; no se usa una firma de otra cuenta."}finally{btn.disabled=false;if(erase)erase.disabled=false}}
 });
 });Gc();})();
